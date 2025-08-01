@@ -1,3 +1,5 @@
+const API_KEY = 'AIzaSyAEqeIA70aaieKkuotNa6pNhfLvDki0DY8'
+
 const videos = [
   {
     title: "IVE - After LIKE",
@@ -154,13 +156,61 @@ const genreButtons = document.querySelectorAll("#genreMenu button");
 const noResults = document.getElementById("noResults");
 
 let selectedGenre = "all";
+let videoInfo = {};  // 영상별 데이터 저장
 
+// API 데이터 가져오기
+async function fetchVideoData() {
+  const ids = videos.map(v => v.videoId).join(',');
+  const url = `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics,contentDetails&id=${ids}&key=${API_KEY}`;
+
+  try {
+    const res = await fetch(url);
+    const data = await res.json();
+    if (!data.items || !Array.isArray(data.items)) {
+      console.warn("API 응답에 items 없음:", data);
+      return;
+    }
+
+    data.items.forEach(item => {
+      videoInfo[item.id] = {
+        title: item.snippet.title || '',
+        viewCount: item.statistics?.viewCount || '0',
+        commentCount: item.statistics?.commentCount || '0',
+        publishedAt: item.snippet.publishedAt || '',
+        tags: item.snippet.tags || [],
+        duration: item.contentDetails?.duration || '',
+        definition: item.contentDetails?.definition || ''
+      };
+    });
+
+    renderVideos();
+  } catch (err) {
+    console.error("YouTube API 오류:", err);
+  }
+}
+
+// ISO 8601 duration (PT3M45S) -> "3:45" 변환
+function formatDuration(iso) {
+  const match = iso.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  if (!match) return iso;
+  const [, h, m, s] = match;
+  const hours = parseInt(h || 0);
+  const mins = parseInt(m || 0);
+  const secs = parseInt(s || 0);
+  const parts = [];
+  if (hours) parts.push(hours);
+  parts.push(String(mins).padStart(hours ? 2 : 1, '0'));
+  parts.push(String(secs).padStart(2, '0'));
+  return parts.join(':');
+}
+
+// 영상 목록 렌더링
 function renderVideos() {
-  const keyword = searchInput.value.trim().toLowerCase();
-
-  const filtered = videos.filter(video => {
-    const matchTitle = video.title.toLowerCase().includes(keyword);
-    const matchGenre = selectedGenre === "all" || video.genre === selectedGenre;
+  const kw = searchInput.value.trim().toLowerCase();
+  const filtered = videos.filter(v => {
+    const titleLower = v.title.toLowerCase();
+    const matchTitle = titleLower.includes(kw);
+    const matchGenre = selectedGenre === "all" || v.genre === selectedGenre;
     return matchTitle && matchGenre;
   });
 
@@ -172,29 +222,58 @@ function renderVideos() {
     noResults.style.display = "none";
   }
 
-  filtered.forEach(video => {
+    filtered.forEach(v => {
+    const info = videoInfo[v.videoId] || {};
+    const view = info.viewCount ? Number(info.viewCount).toLocaleString() : '로딩 중...';
+    const comments = info.commentCount ? Number(info.commentCount).toLocaleString() : '로딩 중...';
+    const published = info.publishedAt ? new Date(info.publishedAt).toLocaleDateString() : '';
+    const dur = info.duration ? formatDuration(info.duration) : '';
+    const def = info.definition || '';
+
+    const cleanedTags = cleanTags(info.tags);
+    const tagStr = cleanedTags.length ? cleanedTags.join(', ') : '없음';
+
     const card = document.createElement("div");
     card.className = "video-card";
     card.innerHTML = `
-      <strong>${video.title} (${video.genre})</strong>
-      <iframe 
-        src="https://www.youtube.com/embed/${video.videoId}" 
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" 
-        allowfullscreen>
-      </iframe>
+        <strong>${v.title} (${v.genre})</strong>
+        <iframe src="https://www.youtube.com/embed/${v.videoId}" allowfullscreen></iframe>
+        <ul class="info-list">
+        <li>👁️ 조회수: ${view}</li>
+        <li>💬 댓글 수: ${comments}</li>
+        <li>🗓 업로드일: ${published}</li>
+        <li>🏷 태그: <span class="tags">${tagStr}</span></li>
+        <li>⏱ 길이: ${dur}</li>
+        <li>📺 해상도: ${def}</li>
+        </ul>
     `;
     videoList.appendChild(card);
-  });
+    });
 }
 
 searchInput.addEventListener("input", renderVideos);
+genreButtons.forEach(btn => btn.addEventListener("click", () => {
+  genreButtons.forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  selectedGenre = btn.dataset.genre;
+  renderVideos();
+}));
 
-genreButtons.forEach(button => {
-  button.addEventListener("click", () => {
-    genreButtons.forEach(btn => btn.classList.remove("active"));
-    button.classList.add("active");
-    selectedGenre = button.dataset.genre;
-    renderVideos();
-  });
-});
+// 초기 데이터 호출
+fetchVideoData();
 
+const TAG_BLACKLIST = [
+  'official', 'mv', 'music', 'video', 'audio',
+  'kpop', 'lyrics', 'hd', 'live', 'performance',
+  'track', 'full', 'song', 'album'
+];
+
+function cleanTags(tags) {
+  if (!Array.isArray(tags)) return [];
+  return tags
+    .filter(tag => 
+      !TAG_BLACKLIST.includes(tag.toLowerCase()) &&
+      tag.length >= 2 && tag.length <= 30
+    )
+    .slice(0, 5); // 최대 5개만
+}
